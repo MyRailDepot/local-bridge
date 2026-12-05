@@ -82,7 +82,7 @@ describe('runNpmInstall', () => {
 });
 
 describe('runNpmUpdateInBackground', () => {
-  it('spawns npm update <pkg> --prefix <dir>', () => {
+  it('spawns npm install <pkg>@latest --prefix <dir>, so a new minor is taken too', () => {
     const calls: Array<{ command: string; args: string[] }> = [];
     const { child, emitClose } = makeFakeChild();
     const spawnImpl: SpawnFn = (command, args) => {
@@ -94,7 +94,7 @@ describe('runNpmUpdateInBackground', () => {
     runNpmUpdateInBackground('/fake/install/dir', spawnImpl);
 
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0]!.args, ['update', '@myraildepot/local-bridge', '--prefix', '/fake/install/dir']);
+    assert.deepEqual(calls[0]!.args, ['install', '@myraildepot/local-bridge@latest', '--prefix', '/fake/install/dir']);
   });
 
   it('never throws synchronously even though it does not await the result', () => {

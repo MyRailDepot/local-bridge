@@ -63,7 +63,7 @@ const defaultSpawn: SpawnFn = (command, args, options) => {
   return nodeSpawn(resolvedCommand, args, spawnOptions);
 };
 
-// A hung `npm install`/`npm update` (a slow registry, a stuck network) would otherwise leave the
+// A hung `npm install` (a slow registry, a stuck network) would otherwise leave the
 // self-install step waiting forever with no feedback — this turns a silent hang into a reported
 // failure. 5 minutes comfortably covers a cold install of this package's modest dependency tree
 // even on a slow connection, while still bounding the worst case.
@@ -127,12 +127,15 @@ export async function runNpmInstall(installDir: string, spawnImpl: SpawnFn = def
 
 /**
  * Fire-and-forget: refreshes the persistent install in the background so the *next* launch picks
- * up any fix. Never awaited by the caller, never throws — a failure (offline, registry down) is
+ * up any fix. It installs `@latest`, not `npm update`: the first install saved a caret range
+ * (`^0.1.12`), and on a 0.x version a caret never crosses a minor, so `npm update` would have kept
+ * the bridge on 0.1.x forever. A new minor is a protocol change shipped together with the web
+ * app, so the bridge must follow it. Never awaited by the caller, never throws — a failure (offline, registry down) is
  * only ever logged as a warning, since the currently-running bridge already has everything it
  * needs on disk and must keep serving regardless.
  */
 export function runNpmUpdateInBackground(installDir: string, spawnImpl: SpawnFn = defaultSpawn): void {
-  runNpm(['update', '@myraildepot/local-bridge', '--prefix', installDir], installDir, spawnImpl)
+  runNpm(['install', '@myraildepot/local-bridge@latest', '--prefix', installDir], installDir, spawnImpl)
     .catch((err: unknown) => {
       printWarning(`Background update check failed: ${err instanceof Error ? err.message : String(err)}`);
     });
