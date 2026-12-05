@@ -5,6 +5,7 @@ import {
 import type { Block } from '../protocol/block.types';
 import type { Sensor } from '../protocol/sensor.types';
 import type { SessionAccessory, Train } from '../protocol/train.types';
+import type { SessionSwitch } from '../protocol/switch.types';
 import { PermissionGuard } from '../auth/permission.guard';
 import { RequirePermission } from '../auth/require-permission.decorator';
 import { CentralManagerService } from '../central/central-manager.service';
@@ -12,6 +13,7 @@ import { CentralCommandError } from '../central/central.types';
 import type { CentralCommandErrorCode } from '../central/central.types';
 import { DriveSessionService } from './drive-session.service';
 import { SensorSessionService } from '../sensor-session/sensor-session.service';
+import { SwitchCommandService } from './switch-command.service';
 
 class SetInfraDto        { infraId!: string; }
 class AddTrainDto        { rsId!: string; dccAddress!: number; speedSteps?: 14 | 28 | 128; }
@@ -21,6 +23,7 @@ class SetFunctionDto     { active!: boolean; }
 class SetTrackPowerDto   { on!: boolean; }
 class PushAccessoriesDto { accessories!: SessionAccessory[]; }
 class PushSensorsDto    { sensors!: Sensor[]; blocks!: Block[]; }
+class PushSwitchesDto   { switches!: SessionSwitch[]; }
 class SetAccessoryStateDto {
   position?: 'active' | 'inactive';
   aspectId?: string;
@@ -52,6 +55,7 @@ export class DriveSessionController {
     private readonly session: DriveSessionService,
     private readonly centralManager: CentralManagerService,
     private readonly sensorSession: SensorSessionService,
+    private readonly switchCommands: SwitchCommandService,
   ) {}
 
   private dccSpeed(speedStep: number, speedSteps: 14 | 28 | 128 = 128): { speed: number; engineSpeedSteps: number } {
@@ -285,6 +289,46 @@ export class DriveSessionController {
     return updated;
   }
 
+  // ── Track diagram switches ───────────────────────────────────────────────
+
+  @Put('switches')
+  @UseGuards(PermissionGuard)
+  @RequirePermission('dcc:drive')
+  pushSwitches(@Body() body: PushSwitchesDto) {
+    if (!Array.isArray(body.switches)) {
+      throw new BadRequestException('switches must be an array');
+    }
+    this.session.setSwitches(body.switches);
+    return { switches: this.session.getSession().switches ?? [] };
+  }
+
+  @Post('switches/:id/next')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(PermissionGuard)
+  @RequirePermission('dcc:drive')
+  async nextSwitchRoute(@Param('id') id: string) {
+    await this.switchCommands.next(id);
+    return { switch: this.session.getSession().switches?.find(s => s.id === id) ?? null };
+  }
+
+  // Answers carry a JSON body: the app's client always reads one.
+  @Post('turnouts/initialise')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseGuards(PermissionGuard)
+  @RequirePermission('dcc:drive')
+  initialiseTurnouts() {
+    this.switchCommands.initialise();
+    return { turnoutInit: this.session.getSession().turnoutInit ?? null };
+  }
+
+  @Delete('turnouts/initialise')
+  @UseGuards(PermissionGuard)
+  @RequirePermission('dcc:drive')
+  stopTurnoutInit() {
+    this.switchCommands.stop();
+    return { turnoutInit: this.session.getSession().turnoutInit ?? null };
+  }
+
   // ── Infrastructure ───────────────────────────────────────────────────────
 
   @Post('infra')
@@ -302,6 +346,7 @@ export class DriveSessionController {
   @RequirePermission('infra:manage')
   endSession() {
     this.stopTrains(this.session.getSession().trains);
+    this.switchCommands.stop();
     this.session.endSession();
     return { ended: true };
   }

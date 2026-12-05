@@ -81,6 +81,11 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
     return this.sendToConnected(`setLocoFunction(${address}, F${fn})`, 'drive', c => c.setLocoFunction(address, fn, active));
   }
 
+  /** A connected central takes this role's commands (accessory commands are sent unanswered). */
+  hasCentralFor(role: CentralRole): boolean {
+    return !this.connectedClients(role)[Symbol.iterator]().next().done;
+  }
+
   setAccessoryOutput(dccAddress: number, activate: boolean, momentary: boolean): void {
     for (const [, client] of this.connectedClients('accessories')) client.setAccessory(dccAddress, activate, momentary);
   }
