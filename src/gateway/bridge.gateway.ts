@@ -12,7 +12,7 @@ import type { IncomingMessage } from 'node:http';
 import { CentralManagerService } from '../central/central-manager.service';
 import { BridgeTokenVerifier } from '../auth/bridge-token.verifier';
 import { DriveSessionService } from '../drive-session/drive-session.service';
-import { BlockSessionService } from '../block-session/block-session.service';
+import { SensorSessionService } from '../sensor-session/sensor-session.service';
 
 const ESTOP_GRACE_MS           = 8_000;
 const AUTH_TIMEOUT_MS          = 5_000;
@@ -33,39 +33,50 @@ export class BridgeGateway implements OnGatewayInit, OnGatewayConnection, OnGate
     private readonly centralManager: CentralManagerService,
     private readonly verifier: BridgeTokenVerifier,
     private readonly driveSession: DriveSessionService,
-    private readonly blockSession: BlockSessionService,
+    private readonly sensorSession: SensorSessionService,
   ) {}
 
   afterInit(): void {
+    let connectedFeedback = new Set<string>();
     this.centralManager.statusChange$.subscribe((centrals) => {
       const msg = JSON.stringify({ type: 'central-status', centrals });
       this.broadcast(msg);
+      // Sensors follow their station: unknown while it is away, polled as soon as it is back.
+      const now = new Set(centrals.filter(c => c.status === 'connected' && c.role.includes('feedback')).map(c => c.id));
+      this.sensorSession.setConnectedCentrals(now);
+      const back = new Map([...this.sensorSession.getPollPlans()].filter(([id]) => now.has(id) && !connectedFeedback.has(id)));
+      if (back.size > 0) this.centralManager.executePollPlans(back);
+      connectedFeedback = now;
     });
 
     // Sync track power state from the Z21 hardware into the session.
     // driveSession.change$ will then broadcast it to all WS clients.
-    // When power goes off, S88 detection becomes unreliable — reset all block states.
+    // When power goes off, current-sensing detectors see no current — the sensors fall off.
     this.centralManager.trackPower$.subscribe((on) => {
       this.driveSession.setTrackPower(on);
-      if (!on) this.blockSession.resetStates();
+      if (!on) this.sensorSession.resetStates();
     });
 
     let prevInfraId: string | null = null;
     this.driveSession.change$.subscribe((session) => {
       const msg = JSON.stringify({ type: 'session-status', session });
       this.broadcast(msg);
-      // Only clear blocks when the session transitions to no-infra (not on every null-infraId event)
+      // Only clear the layout when the session transitions to no-infra (not on every null-infraId event)
       if (prevInfraId !== null && session.infraId === null) {
-        this.blockSession.clearBlocks();
+        this.sensorSession.clear();
       }
       prevInfraId = session.infraId;
     });
 
-    this.centralManager.occupancy$.subscribe((update) => {
-      this.blockSession.processOccupancy(update);
+    this.centralManager.occupancy$.subscribe(({ centralId, update }) => {
+      this.sensorSession.processOccupancy(centralId, update);
     });
 
-    this.blockSession.change$.subscribe((blocks) => {
+    this.sensorSession.sensorChange$.subscribe((sensors) => {
+      this.broadcast(JSON.stringify({ type: 'sensor-status', sensors }));
+    });
+
+    this.sensorSession.blockChange$.subscribe((blocks) => {
       this.broadcast(JSON.stringify({ type: 'block-status', blocks }));
     });
 
@@ -143,7 +154,8 @@ export class BridgeGateway implements OnGatewayInit, OnGatewayConnection, OnGate
 
       client.send(JSON.stringify({ type: 'central-status', centrals: this.centralManager.getAll() }));
       client.send(JSON.stringify({ type: 'session-status', session: this.driveSession.getSession() }));
-      client.send(JSON.stringify({ type: 'block-status', blocks: this.blockSession.getStates() }));
+      client.send(JSON.stringify({ type: 'sensor-status', sensors: this.sensorSession.getSensorStates() }));
+      client.send(JSON.stringify({ type: 'block-status', blocks: this.sensorSession.getBlockStates() }));
     };
 
     client.once('message', onAuthMessage);

@@ -9,6 +9,7 @@ import { NestFactory } from '@nestjs/core';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { AppModule } from './app.module';
 import { setBridgeConfig } from './bridge-config';
+import { parseCentralRoles } from './central/central.types';
 import { detectLocalIp, buildLocalUrl } from './lib/network';
 import { BridgeServerService } from './registration/bridge-server.service';
 import { ensureCredentials, resolveEnrollmentToken } from './enrollment/enroll';
@@ -104,10 +105,13 @@ async function bootstrap(): Promise<void> {
   const { cert, key, centralConfigs } = await announceRes.json() as {
     cert: string;
     key: string;
-    centralConfigs: Array<{ id: string; name: string; type: string; network: { host: string; port: number } }>;
+    centralConfigs: Array<{ id: string; name: string; type: string; network: { host: string; port: number }; role?: unknown }>;
   };
 
-  setBridgeConfig({ localUrl, centralConfigs: centralConfigs ?? [] });
+  setBridgeConfig({
+    localUrl,
+    centralConfigs: (centralConfigs ?? []).map(c => ({ ...c, role: parseCentralRoles(c.role) })),
+  });
 
   const app = await NestFactory.create(AppModule, {
     httpsOptions: { cert, key },

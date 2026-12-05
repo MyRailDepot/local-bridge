@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Subscription } from 'rxjs';
-import { BlockSessionService } from '../block-session/block-session.service';
+import { SensorSessionService } from '../sensor-session/sensor-session.service';
 import { DriveSessionService } from '../drive-session/drive-session.service';
 
 /**
@@ -14,13 +14,13 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
   private readonly subs = new Subscription();
 
   constructor(
-    private readonly blockSession: BlockSessionService,
+    private readonly sensorSession: SensorSessionService,
     private readonly driveSession: DriveSessionService,
   ) {}
 
   onModuleInit(): void {
     this.subs.add(
-      this.blockSession.change$.subscribe((states) => {
+      this.sensorSession.blockChange$.subscribe((states) => {
         this.logger.debug(`[stub] block states updated: ${states.length} block(s)`);
       }),
     );

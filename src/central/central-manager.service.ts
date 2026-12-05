@@ -2,16 +2,23 @@ import { Injectable, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/commo
 import { Subject } from 'rxjs';
 import { getBridgeConfig } from '../bridge-config';
 import { CentralCommandError, EstopUnconfirmedError } from './central.types';
-import type { CentralConfig, CentralConnectionStatus, CentralStatus } from './central.types';
+import { ALL_CENTRAL_ROLES } from './central.types';
+import type { CentralConfig, CentralConnectionStatus, CentralRole, CentralStatus } from './central.types';
 import { Z21Client } from './z21/z21.client';
 import type { OccupancyUpdate } from './z21/z21.client';
-import type { PollPlan } from '../block-session/block-session.service';
+import type { PollPlan } from '../sensor-session/sensor-session.service';
 import { DemoCentralClient } from './demo-central.client';
 
 const DEMO_MODE = process.env['DEMO_MODE'] === 'true';
 
 // Both Z21Client and DemoCentralClient share the same duck-type interface.
 type AnyClient = Z21Client | DemoCentralClient;
+
+/** An occupancy update, with the station it came from. */
+export interface CentralOccupancy {
+  centralId: string;
+  update: OccupancyUpdate;
+}
 
 @Injectable()
 export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
@@ -21,7 +28,8 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
 
   readonly statusChange$ = new Subject<CentralConnectionStatus[]>();
   readonly trackPower$   = new Subject<boolean>();
-  readonly occupancy$    = new Subject<OccupancyUpdate>();
+  // Only from stations with the feedback role.
+  readonly occupancy$    = new Subject<CentralOccupancy>();
 
   onModuleInit(): void {
     const { centralConfigs } = getBridgeConfig();
@@ -36,7 +44,7 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
 
     // No centrals configured in demo mode → inject a standalone demo central
     if (DEMO_MODE && centralConfigs.length === 0) {
-      this.initDemoClient({ id: 'demo', name: 'Demo Z21', type: 'z21' });
+      this.initDemoClient({ id: 'demo', name: 'Demo Z21', type: 'z21', role: [...ALL_CENTRAL_ROLES] });
     }
 
     this.logger.log(`Managing ${this.clients.size} central(s)${DEMO_MODE ? ' [DEMO MODE]' : ''}.`);
@@ -54,25 +62,27 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
     return this.clients.get(centralId);
   }
 
+  hasRole(centralId: string, role: CentralRole): boolean {
+    return this.statuses.get(centralId)?.role.includes(role) ?? false;
+  }
+
   // Drive commands resolve once at least one connected station took the command and
   // reject with a CentralCommandError otherwise (see sendToConnected).
 
   setLocoSpeed(address: number, speed: number, forward: boolean, engineSpeedSteps?: number): Promise<void> {
-    return this.sendToConnected(`setLocoSpeed(${address})`, c => c.setLocoSpeed(address, speed, forward, engineSpeedSteps));
+    return this.sendToConnected(`setLocoSpeed(${address})`, 'drive', c => c.setLocoSpeed(address, speed, forward, engineSpeedSteps));
   }
 
   setTrackPower(on: boolean): Promise<void> {
-    return this.sendToConnected(`setTrackPower(${on})`, c => c.setTrackPower(on));
+    return this.sendToConnected(`setTrackPower(${on})`, 'drive', c => c.setTrackPower(on));
   }
 
   setLocoFunction(address: number, fn: number, active: boolean): Promise<void> {
-    return this.sendToConnected(`setLocoFunction(${address}, F${fn})`, c => c.setLocoFunction(address, fn, active));
+    return this.sendToConnected(`setLocoFunction(${address}, F${fn})`, 'drive', c => c.setLocoFunction(address, fn, active));
   }
 
   setAccessoryOutput(dccAddress: number, activate: boolean, momentary: boolean): void {
-    for (const client of this.clients.values()) {
-      if (client.status === 'connected') client.setAccessory(dccAddress, activate, momentary);
-    }
+    for (const [, client] of this.connectedClients('accessories')) client.setAccessory(dccAddress, activate, momentary);
   }
 
   setExtendedAccessory(dccAddress: number, aspectValue: number): void {
@@ -81,43 +91,50 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
       this.logger.error(`setExtendedAccessory: dccAddress ${dccAddress} out of range 1–2043 — command dropped.`);
       return;
     }
-    for (const client of this.clients.values()) {
-      if (client.status === 'connected') client.setExtAccessory(dccAddress, aspectValue);
-    }
+    for (const [, client] of this.connectedClients('accessories')) client.setExtAccessory(dccAddress, aspectValue);
   }
 
-  /** Run a block poll plan against every connected central. */
-  executePollPlan(plan: PollPlan): void {
-    for (const client of this.connectedClients()) {
+  /**
+   * Run each station's poll plan, on the connected feedback stations it names. The station
+   * answers with occupancy events, which give the sensors their current state.
+   */
+  executePollPlans(plans: ReadonlyMap<string, PollPlan>): void {
+    for (const [id, client] of this.connectedClients('feedback')) {
+      const plan = plans.get(id);
+      if (!plan) continue;
       for (const groupIndex of plan.rbusGroups) client.pollRmbusGroup(groupIndex);
       if (plan.loconet) client.pollLoconetDetectors();
       if (plan.can) client.pollCanDetectors();
     }
   }
 
-  private *connectedClients(): Iterable<AnyClient> {
-    for (const client of this.clients.values()) {
-      if (client.status === 'connected') yield client;
+  private *connectedClients(role: CentralRole): Iterable<[string, AnyClient]> {
+    for (const entry of this.clients) {
+      if (entry[1].status === 'connected' && this.hasRole(entry[0], role)) yield entry;
     }
   }
 
-  /** E-stop on every connected station in parallel; resolves once one of them confirmed it. */
+  /** E-stop on every connected drive station in parallel; resolves once one of them confirmed it. */
   async emergencyStopAll(): Promise<void> {
-    await this.sendToConnected('E-STOP', c => c.emergencyStop());
+    await this.sendToConnected('E-STOP', 'drive', c => c.emergencyStop());
     this.logger.warn('E-STOP confirmed.');
   }
 
   /**
-   * Sends one command to every connected station in parallel.
+   * Sends one command to every connected station with the role, in parallel.
    * Resolves when at least one station took it. Rejects with NO_CENTRAL when none is
    * connected, ESTOP_UNCONFIRMED when every station sent the e-stop but none confirmed it,
    * CENTRAL_SEND_FAILED otherwise. Each failure is logged with its station id.
    */
-  private async sendToConnected(label: string, send: (client: AnyClient) => Promise<void>): Promise<void> {
-    const ids = Array.from(this.clients.entries()).filter(([, c]) => c.status === 'connected');
+  private async sendToConnected(
+    label: string,
+    role: CentralRole,
+    send: (client: AnyClient) => Promise<void>,
+  ): Promise<void> {
+    const ids = Array.from(this.connectedClients(role));
     if (ids.length === 0) {
-      this.logger.warn(`${label}: no command station connected.`);
-      throw new CentralCommandError('NO_CENTRAL', 'No command station connected');
+      this.logger.warn(`${label}: no ${role} command station connected.`);
+      throw new CentralCommandError('NO_CENTRAL', `No ${role} command station connected`);
     }
     const results = await Promise.allSettled(ids.map(([, c]) => {
       try { return send(c); } catch (err) { return Promise.reject(err); }
@@ -138,7 +155,7 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private initZ21Client(config: CentralConfig): void {
-    this.statuses.set(config.id, { id: config.id, name: config.name, type: config.type, status: 'connecting' });
+    this.statuses.set(config.id, { id: config.id, name: config.name, type: config.type, role: config.role, status: 'connecting' });
 
     if (config.type !== 'z21') {
       this.logger.warn(`Unknown central type "${config.type}" for "${config.name}" — skipped.`);
@@ -154,16 +171,17 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
     });
     client.on('trackPower', (on: boolean) => {
       this.logger.log(`[${config.name}] trackPower: ${on ? 'ON' : 'OFF'}`);
-      this.trackPower$.next(on);
+      // A feedback-only station does not drive the layout: its track output says nothing.
+      if (config.role.includes('drive')) this.trackPower$.next(on);
     });
     client.on('occupancy', (update: OccupancyUpdate) => {
-      this.occupancy$.next(update);
+      if (config.role.includes('feedback')) this.occupancy$.next({ centralId: config.id, update });
     });
     this.clients.set(config.id, client);
   }
 
-  private initDemoClient(config: Pick<CentralConfig, 'id' | 'name' | 'type'>): void {
-    this.statuses.set(config.id, { id: config.id, name: config.name, type: config.type, status: 'connecting' });
+  private initDemoClient(config: Pick<CentralConfig, 'id' | 'name' | 'type' | 'role'>): void {
+    this.statuses.set(config.id, { id: config.id, name: config.name, type: config.type, role: config.role, status: 'connecting' });
     const client = new DemoCentralClient(config.id);
     client.on('status', (s: CentralStatus) => {
       this.logger.log(`[${config.name}] ${s}`);
