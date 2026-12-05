@@ -8,6 +8,7 @@ import { CentralCommandError } from '../central/central.types.ts';
 import type { CentralCommandErrorCode } from '../central/central.types.ts';
 import type { CentralManagerService } from '../central/central-manager.service.ts';
 import type { SensorSessionService } from '../sensor-session/sensor-session.service.ts';
+import type { SwitchCommandService } from './switch-command.service.ts';
 
 function setup(failure?: CentralCommandErrorCode) {
   const sent: string[] = [];
@@ -22,9 +23,15 @@ function setup(failure?: CentralCommandErrorCode) {
     emergencyStopAll: () => answer('estop'),
   } as unknown as CentralManagerService;
   const session = new DriveSessionService();
-  const controller = new DriveSessionController(session, manager, {} as SensorSessionService);
+  const calls: string[] = [];
+  const switches = {
+    next: (id: string) => { calls.push(`next:${id}`); return Promise.resolve(); },
+    initialise: () => { calls.push('initialise'); },
+    stop: () => { calls.push('stop'); },
+  } as unknown as SwitchCommandService;
+  const controller = new DriveSessionController(session, manager, {} as SensorSessionService, switches);
   const train = session.addTrain('rs1', 3);
-  return { controller, session, train, sent };
+  return { controller, session, train, sent, calls };
 }
 
 async function rejectsWithStatus(p: Promise<unknown>, status: number, code: string) {
@@ -94,4 +101,25 @@ test('e-stop with a train id no longer in the session still stops everything', a
   assert.deepEqual(await controller.estop('released-train-id'), { stopped: true });
   assert.deepEqual(sent, ['estop']);
   assert.equal(session.getSession().trains[0]!.speedStep, 0);
+});
+
+test('the switch list must be an array, and is stored in the session', () => {
+  const { controller, session } = setup();
+  assert.throws(() => controller.pushSwitches({ switches: 'x' as never }), (e: unknown) => e instanceof HttpException && e.getStatus() === 400);
+  controller.pushSwitches({ switches: [{ id: '1,1', routes: [] }] });
+  assert.equal(session.getSwitch('1,1')?.id, '1,1');
+});
+
+test('the switch orders go to the command service', async () => {
+  const { controller, calls } = setup();
+  await controller.nextSwitchRoute('2,0');
+  controller.initialiseTurnouts();
+  controller.stopTurnoutInit();
+  assert.deepEqual(calls, ['next:2,0', 'initialise', 'stop']);
+});
+
+test('ending the session stops a running initialisation', () => {
+  const { controller, calls } = setup();
+  controller.endSession();
+  assert.deepEqual(calls, ['stop']);
 });
