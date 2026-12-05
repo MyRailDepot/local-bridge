@@ -3,6 +3,7 @@ import {
   NotFoundException, Param, Patch, Post, Put, UseGuards,
 } from '@nestjs/common';
 import type { Block } from '../protocol/block.types';
+import type { Sensor } from '../protocol/sensor.types';
 import type { SessionAccessory, Train } from '../protocol/train.types';
 import { PermissionGuard } from '../auth/permission.guard';
 import { RequirePermission } from '../auth/require-permission.decorator';
@@ -10,7 +11,7 @@ import { CentralManagerService } from '../central/central-manager.service';
 import { CentralCommandError } from '../central/central.types';
 import type { CentralCommandErrorCode } from '../central/central.types';
 import { DriveSessionService } from './drive-session.service';
-import { BlockSessionService } from '../block-session/block-session.service';
+import { SensorSessionService } from '../sensor-session/sensor-session.service';
 
 class SetInfraDto        { infraId!: string; }
 class AddTrainDto        { rsId!: string; dccAddress!: number; speedSteps?: 14 | 28 | 128; }
@@ -19,7 +20,7 @@ class SetSpeedDto        { speedStep!: number; direction!: string; }
 class SetFunctionDto     { active!: boolean; }
 class SetTrackPowerDto   { on!: boolean; }
 class PushAccessoriesDto { accessories!: SessionAccessory[]; }
-class PushBlocksDto     { blocks!: Block[]; }
+class PushSensorsDto    { sensors!: Sensor[]; blocks!: Block[]; }
 class SetAccessoryStateDto {
   position?: 'active' | 'inactive';
   aspectId?: string;
@@ -50,7 +51,7 @@ export class DriveSessionController {
   constructor(
     private readonly session: DriveSessionService,
     private readonly centralManager: CentralManagerService,
-    private readonly blockSession: BlockSessionService,
+    private readonly sensorSession: SensorSessionService,
   ) {}
 
   private dccSpeed(speedStep: number, speedSteps: 14 | 28 | 128 = 128): { speed: number; engineSpeedSteps: number } {
@@ -212,19 +213,18 @@ export class DriveSessionController {
 
   // ── Accessories ──────────────────────────────────────────────────────────
 
-  @Put('blocks')
+  @Put('sensors')
   @UseGuards(PermissionGuard)
   @RequirePermission('dcc:drive')
-  pushBlocks(@Body() body: PushBlocksDto) {
-    if (!Array.isArray(body.blocks)) {
-      throw new BadRequestException('blocks must be an array');
+  pushSensors(@Body() body: PushSensorsDto) {
+    if (!Array.isArray(body.sensors) || !Array.isArray(body.blocks)) {
+      throw new BadRequestException('sensors and blocks must be arrays');
     }
-    this.blockSession.setBlocks(body.blocks);
-    // Poll each feedback bus so the bridge gets the current occupation state
-    // immediately, rather than waiting for the next train movement to trigger
-    // an occupancy event.
-    this.centralManager.executePollPlan(this.blockSession.getPollPlan());
-    return { blocks: body.blocks.length };
+    this.sensorSession.setLayout(body.sensors, body.blocks);
+    // Poll each station's feedback buses so the sensors get their current state now, rather
+    // than staying unknown until the next train movement triggers an occupancy event.
+    this.centralManager.executePollPlans(this.sensorSession.getPollPlans());
+    return { sensors: body.sensors.length, blocks: body.blocks.length };
   }
 
   @Put('accessories')

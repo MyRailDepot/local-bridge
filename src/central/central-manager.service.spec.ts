@@ -2,8 +2,8 @@ import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CentralManagerService } from './central-manager.service.ts';
-import { CentralCommandError, EstopUnconfirmedError } from './central.types.ts';
-import type { CentralStatus } from './central.types.ts';
+import { ALL_CENTRAL_ROLES, CentralCommandError, EstopUnconfirmedError, parseCentralRoles } from './central.types.ts';
+import type { CentralRole, CentralStatus } from './central.types.ts';
 
 type Outcome = 'ok' | 'fail' | 'unconfirmed';
 
@@ -22,13 +22,25 @@ function fakeClient(status: CentralStatus, outcome: Outcome) {
     setLocoFunction: () => run('function'),
     setTrackPower:   () => run('power'),
     emergencyStop:   () => run('estop'),
+    setAccessory:    () => { calls.push('accessory'); },
+    setExtAccessory: () => { calls.push('extAccessory'); },
+    pollRmbusGroup:  (group: number) => { calls.push(`poll-rbus-${group}`); },
+    pollLoconetDetectors: () => { calls.push('poll-loconet'); },
+    pollCanDetectors:     () => { calls.push('poll-can'); },
   };
 }
 
-function managerWith(...clients: ReturnType<typeof fakeClient>[]) {
+type FakeClient = Pick<ReturnType<typeof fakeClient>, 'status'> & Partial<ReturnType<typeof fakeClient>>;
+
+/** Each client gets the given roles (every role by default). */
+function managerWith(...clients: (FakeClient | [FakeClient, CentralRole[]])[]) {
   const manager = new CentralManagerService();
-  const map = (manager as unknown as { clients: Map<string, unknown> }).clients;
-  clients.forEach((c, i) => map.set(`c${i}`, c));
+  const internals = manager as unknown as { clients: Map<string, unknown>; statuses: Map<string, unknown> };
+  clients.forEach((entry, i) => {
+    const [client, role] = Array.isArray(entry) ? entry : [entry, [...ALL_CENTRAL_ROLES]];
+    internals.clients.set(`c${i}`, client);
+    internals.statuses.set(`c${i}`, { id: `c${i}`, name: `c${i}`, type: 'z21', role, status: client.status });
+  });
   return manager;
 }
 
@@ -84,4 +96,57 @@ test('one confirming station is enough when another stays silent', async () => {
 test('a client that throws synchronously counts as a send failure', async () => {
   const thrower = { ...fakeClient('connected', 'ok'), setTrackPower: () => { throw new Error('boom'); } };
   await rejectsWith(managerWith(thrower).setTrackPower(true), 'CENTRAL_SEND_FAILED');
+});
+
+// ── Roles ──────────────────────────────────────────────────────────────────
+
+test('a feedback-only station gets no drive command, nor the e-stop, nor accessories', async () => {
+  const drive = fakeClient('connected', 'ok');
+  const feedback = fakeClient('connected', 'ok');
+  const manager = managerWith([drive, ['drive', 'accessories']], [feedback, ['feedback']]);
+  await manager.emergencyStopAll();
+  await manager.setLocoSpeed(3, 10, true);
+  await manager.setLocoFunction(3, 0, true);
+  await manager.setTrackPower(true);
+  manager.setAccessoryOutput(5, true, true);
+  manager.setExtendedAccessory(6, 2);
+  assert.deepEqual(drive.calls, ['estop', 'speed', 'function', 'power', 'accessory', 'extAccessory']);
+  assert.deepEqual(feedback.calls, []);
+});
+
+test('NO_CENTRAL when the only connected station is feedback-only', async () => {
+  const manager = managerWith([fakeClient('connected', 'ok'), ['feedback']]);
+  await rejectsWith(manager.emergencyStopAll(), 'NO_CENTRAL');
+  await rejectsWith(manager.setLocoSpeed(3, 10, true), 'NO_CENTRAL');
+});
+
+test('accessory commands go only to the accessories stations', () => {
+  const drive = fakeClient('connected', 'ok');
+  const accessories = fakeClient('connected', 'ok');
+  const manager = managerWith([drive, ['drive']], [accessories, ['accessories']]);
+  manager.setAccessoryOutput(5, true, true);
+  assert.deepEqual(drive.calls, []);
+  assert.deepEqual(accessories.calls, ['accessory']);
+});
+
+test('each feedback station runs its own poll plan; a drive-only station is never polled', () => {
+  const a = fakeClient('connected', 'ok');
+  const b = fakeClient('connected', 'ok');
+  const driveOnly = fakeClient('connected', 'ok');
+  const manager = managerWith([a, ['drive', 'feedback']], [b, ['feedback']], [driveOnly, ['drive']]);
+  manager.executePollPlans(new Map([
+    ['c0', { rbusGroups: [0], loconet: false, can: false }],
+    ['c1', { rbusGroups: [1], loconet: true, can: true }],
+    ['c2', { rbusGroups: [0], loconet: false, can: false }],
+  ]));
+  assert.deepEqual(a.calls, ['poll-rbus-0']);
+  assert.deepEqual(b.calls, ['poll-rbus-1', 'poll-loconet', 'poll-can']);
+  assert.deepEqual(driveOnly.calls, []);
+});
+
+test('roles announced by the cloud: a list is filtered, anything else means every role', () => {
+  assert.deepEqual(parseCentralRoles(['feedback', 'bogus']), ['feedback']);
+  assert.deepEqual(parseCentralRoles([]), []);
+  assert.deepEqual(parseCentralRoles(undefined), ['drive', 'accessories', 'feedback']);
+  assert.deepEqual(parseCentralRoles('primary'), ['drive', 'accessories', 'feedback']);
 });

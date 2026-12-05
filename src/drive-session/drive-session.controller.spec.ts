@@ -7,7 +7,7 @@ import { DriveSessionService } from './drive-session.service.ts';
 import { CentralCommandError } from '../central/central.types.ts';
 import type { CentralCommandErrorCode } from '../central/central.types.ts';
 import type { CentralManagerService } from '../central/central-manager.service.ts';
-import type { BlockSessionService } from '../block-session/block-session.service.ts';
+import type { SensorSessionService } from '../sensor-session/sensor-session.service.ts';
 
 function setup(failure?: CentralCommandErrorCode) {
   const sent: string[] = [];
@@ -22,7 +22,7 @@ function setup(failure?: CentralCommandErrorCode) {
     emergencyStopAll: () => answer('estop'),
   } as unknown as CentralManagerService;
   const session = new DriveSessionService();
-  const controller = new DriveSessionController(session, manager, {} as BlockSessionService);
+  const controller = new DriveSessionController(session, manager, {} as SensorSessionService);
   const train = session.addTrain('rs1', 3);
   return { controller, session, train, sent };
 }
