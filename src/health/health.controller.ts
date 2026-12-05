@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { Public } from '../auth/public.decorator';
+import { getBridgeConfig } from '../bridge-config';
 
 @Controller()
 export class HealthController {
@@ -9,7 +10,7 @@ export class HealthController {
     return {
       status:   'ok',
       bridgeId: process.env['BRIDGE_ID'] ?? 'unknown',
-      version:  '1.0.0',
+      version:  getBridgeConfig().version,
     };
   }
 }
