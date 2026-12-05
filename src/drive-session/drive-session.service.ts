@@ -2,12 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Subject } from 'rxjs';
 import type { DriveSession, SessionAccessory, Train, TrainLoco } from '../protocol/train.types';
+import type { SessionSwitch, TurnoutInitState } from '../protocol/switch.types';
+import { switchState } from './switch-logic';
 
 @Injectable()
 export class DriveSessionService {
   private session: DriveSession = { infraId: null, trains: [], trackPower: false };
 
   readonly change$ = new Subject<DriveSession>();
+
+  /** The track diagram's switch pieces pushed at session start; their states live in the session. */
+  private switchDefs: SessionSwitch[] = [];
 
   getSession(): DriveSession {
     return this.session;
@@ -86,8 +91,34 @@ export class DriveSessionService {
   }
 
   setAccessories(list: SessionAccessory[]): void {
-    this.session = { ...this.session, accessories: list };
+    this.session = this.withSwitchStates({ ...this.session, accessories: list });
     this.change$.next(this.session);
+  }
+
+  setSwitches(list: SessionSwitch[]): void {
+    this.switchDefs = list;
+    this.session = this.withSwitchStates(this.session);
+    this.change$.next(this.session);
+  }
+
+  getSwitch(id: string): SessionSwitch | undefined {
+    return this.switchDefs.find(s => s.id === id);
+  }
+
+  setTurnoutInit(state: TurnoutInitState | undefined): void {
+    const { turnoutInit: _previous, ...rest } = this.session;
+    this.session = state ? { ...rest, turnoutInit: state } : rest;
+    this.change$.next(this.session);
+  }
+
+  /** Recomputes every switch state from the accessories' current positions. */
+  private withSwitchStates(session: DriveSession): DriveSession {
+    if (this.switchDefs.length === 0) {
+      const { switches: _none, ...rest } = session;
+      return rest;
+    }
+    const byId = new Map((session.accessories ?? []).map(a => [a.id, a] as const));
+    return { ...session, switches: this.switchDefs.map(sw => switchState(sw, byId)) };
   }
 
   setAccessoryState(
@@ -109,15 +140,16 @@ export class DriveSessionService {
       ...(update.position !== undefined ? { position: update.position } : {}),
       ...(update.aspectId !== undefined ? { aspectId: update.aspectId } : {}),
     };
-    this.session = {
+    this.session = this.withSwitchStates({
       ...this.session,
       accessories: (this.session.accessories ?? []).map(a => a.id === id ? updated : a),
-    };
+    });
     this.change$.next(this.session);
     return updated;
   }
 
   endSession(): void {
+    this.switchDefs = [];
     this.session = { infraId: null, trains: [], trackPower: false };
     this.change$.next(this.session);
   }
