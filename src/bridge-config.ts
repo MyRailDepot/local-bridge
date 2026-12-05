@@ -1,6 +1,8 @@
 import type { CentralConfig } from './central/central.types';
 
 export interface BridgeConfig {
+  /** This package's version, as printed in the startup banner. */
+  version: string;
   localUrl: string;
   centralConfigs: CentralConfig[];
 }

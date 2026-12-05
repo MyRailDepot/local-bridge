@@ -32,7 +32,7 @@ function triggerIpCheck(service: InstanceType<typeof RegistrationService>): Prom
 beforeEach(() => {
   // A local URL guaranteed to differ from whatever buildLocalUrl() computes from the machine's real
   // IP, so checkIpChange() always detects a change and proceeds to the announce call.
-  setBridgeConfig({ localUrl: 'https://old-address.bridge.myraildepot.com:3000', centralConfigs: [] });
+  setBridgeConfig({ version: '0.0.0', localUrl: 'https://old-address.bridge.myraildepot.com:3000', centralConfigs: [] });
 });
 
 afterEach(() => {

@@ -45,7 +45,8 @@ function readOwnVersion(): string {
 }
 
 async function bootstrap(): Promise<void> {
-  printBanner(readOwnVersion());
+  const version = readOwnVersion();
+  printBanner(version);
 
   let bridgeId: string;
   let bridgeApiKey: string;
@@ -109,6 +110,7 @@ async function bootstrap(): Promise<void> {
   };
 
   setBridgeConfig({
+    version,
     localUrl,
     centralConfigs: (centralConfigs ?? []).map(c => ({ ...c, role: parseCentralRoles(c.role) })),
   });

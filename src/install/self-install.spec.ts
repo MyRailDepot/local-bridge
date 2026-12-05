@@ -35,7 +35,7 @@ function fakeNpmSpawn(calls: Array<{ args: string[] }>): NpmSpawnFn {
 }
 
 describe('selfInstallIfNeeded — already installed (launched via the shortcut)', () => {
-  it('only runs a background npm update, creates no launcher, and reports the check', async () => {
+  it('only runs a background update to @latest, creates no launcher, and reports the check', async () => {
     const homeDir = makeTempDir();
     // The real npm layout: the package lives one level below the install prefix
     // (<installDir>/node_modules/@myraildepot/local-bridge), never at installDir itself — see
@@ -57,7 +57,7 @@ describe('selfInstallIfNeeded — already installed (launched via the shortcut)'
       });
 
       assert.equal(npmCalls.length, 1);
-      assert.deepEqual(npmCalls[0]!.args, ['update', '@myraildepot/local-bridge', '--prefix', installDir]);
+      assert.deepEqual(npmCalls[0]!.args, ['install', '@myraildepot/local-bridge@latest', '--prefix', installDir]);
       assert.equal(existsSync(join(homeDir, 'Applications', 'MyRailDepot Bridge.app')), false);
       // Regression guard for the "installed branch is dead code" bug: this test's
       // currentPackageRoot deliberately matches npm's real --prefix layout, not installDir
