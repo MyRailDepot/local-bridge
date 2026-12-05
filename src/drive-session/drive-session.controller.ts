@@ -303,27 +303,30 @@ export class DriveSessionController {
   }
 
   @Post('switches/:id/next')
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @HttpCode(HttpStatus.OK)
   @UseGuards(PermissionGuard)
   @RequirePermission('dcc:drive')
-  async nextSwitchRoute(@Param('id') id: string): Promise<void> {
+  async nextSwitchRoute(@Param('id') id: string) {
     await this.switchCommands.next(id);
+    return { switch: this.session.getSession().switches?.find(s => s.id === id) ?? null };
   }
 
+  // Answers carry a JSON body: the app's client always reads one.
   @Post('turnouts/initialise')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(PermissionGuard)
   @RequirePermission('dcc:drive')
-  initialiseTurnouts(): void {
+  initialiseTurnouts() {
     this.switchCommands.initialise();
+    return { turnoutInit: this.session.getSession().turnoutInit ?? null };
   }
 
   @Delete('turnouts/initialise')
-  @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(PermissionGuard)
   @RequirePermission('dcc:drive')
-  stopTurnoutInit(): void {
+  stopTurnoutInit() {
     this.switchCommands.stop();
+    return { turnoutInit: this.session.getSession().turnoutInit ?? null };
   }
 
   // ── Infrastructure ───────────────────────────────────────────────────────

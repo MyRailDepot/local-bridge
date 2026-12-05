@@ -110,11 +110,11 @@ test('the switch list must be an array, and is stored in the session', () => {
   assert.equal(session.getSwitch('1,1')?.id, '1,1');
 });
 
-test('the switch orders go to the command service', async () => {
+test('the switch orders go to the command service and answer with a JSON body', async () => {
   const { controller, calls } = setup();
-  await controller.nextSwitchRoute('2,0');
-  controller.initialiseTurnouts();
-  controller.stopTurnoutInit();
+  assert.deepEqual(await controller.nextSwitchRoute('2,0'), { switch: null });
+  assert.deepEqual(controller.initialiseTurnouts(), { turnoutInit: null });
+  assert.deepEqual(controller.stopTurnoutInit(), { turnoutInit: null });
   assert.deepEqual(calls, ['next:2,0', 'initialise', 'stop']);
 });
 
