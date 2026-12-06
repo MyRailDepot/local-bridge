@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Subject } from 'rxjs';
-import type { DriveSession, SessionAccessory, Train, TrainLoco } from '../protocol/train.types';
+import type { DriveSession, SessionAccessory, Train, TrainLoco, TrainTracking } from '../protocol/train.types';
 import type { SessionSwitch, TurnoutInitState } from '../protocol/switch.types';
 import { switchState } from './switch-logic';
 
@@ -108,6 +108,13 @@ export class DriveSessionService {
   setTurnoutInit(state: TurnoutInitState | undefined): void {
     const { turnoutInit: _previous, ...rest } = this.session;
     this.session = state ? { ...rest, turnoutInit: state } : rest;
+    this.change$.next(this.session);
+  }
+
+  /** Where the placed trains are (the train tracking service owns it). */
+  setTracking(tracking: TrainTracking | undefined): void {
+    const { tracking: _previous, ...rest } = this.session;
+    this.session = tracking ? { ...rest, tracking } : rest;
     this.change$.next(this.session);
   }
 

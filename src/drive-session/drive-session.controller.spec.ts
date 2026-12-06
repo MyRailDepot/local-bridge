@@ -9,6 +9,7 @@ import type { CentralCommandErrorCode } from '../central/central.types.ts';
 import type { CentralManagerService } from '../central/central-manager.service.ts';
 import type { SensorSessionService } from '../sensor-session/sensor-session.service.ts';
 import type { SwitchCommandService } from './switch-command.service.ts';
+import type { TrainTrackingService } from '../train-tracking/train-tracking.service.ts';
 
 function setup(failure?: CentralCommandErrorCode) {
   const sent: string[] = [];
@@ -29,7 +30,11 @@ function setup(failure?: CentralCommandErrorCode) {
     initialise: () => { calls.push('initialise'); },
     stop: () => { calls.push('stop'); },
   } as unknown as SwitchCommandService;
-  const controller = new DriveSessionController(session, manager, {} as SensorSessionService, switches);
+  const tracking = {
+    place: (trainId: string, blockId: string) => { calls.push(`place:${trainId}:${blockId}`); },
+    unplace: (trainId: string) => { calls.push(`unplace:${trainId}`); },
+  } as unknown as TrainTrackingService;
+  const controller = new DriveSessionController(session, manager, {} as SensorSessionService, switches, tracking);
   const train = session.addTrain('rs1', 3);
   return { controller, session, train, sent, calls };
 }
@@ -122,4 +127,23 @@ test('ending the session stops a running initialisation', () => {
   const { controller, calls } = setup();
   controller.endSession();
   assert.deepEqual(calls, ['stop']);
+});
+
+// ── Train positions on the TCO ──────────────────────────────────────────────
+
+test('PUT position places the train on the block', () => {
+  const { controller, train, calls } = setup();
+  assert.deepEqual(controller.placeTrain(train.id, { blockId: 'b1' }), { trainId: train.id, blockId: 'b1' });
+  assert.deepEqual(calls, [`place:${train.id}:b1`]);
+});
+
+test('PUT position without a block id is a 400', () => {
+  const { controller, train } = setup();
+  assert.throws(() => controller.placeTrain(train.id, {} as { blockId: string }), (err: unknown) => err instanceof HttpException && err.getStatus() === 400);
+});
+
+test('DELETE position takes the train off the TCO', () => {
+  const { controller, train, calls } = setup();
+  controller.unplaceTrain(train.id);
+  assert.deepEqual(calls, [`unplace:${train.id}`]);
 });
