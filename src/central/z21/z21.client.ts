@@ -33,6 +33,19 @@ const LIVENESS_EVENTS = [
   'accessoryInfo', 'serialNumber',
 ] as const;
 
+/**
+ * The speed step in a LAN_X_LOCO_INFO speed byte (direction bit removed): 0 for stop and e-stop.
+ * 14 and 128 steps: 0 stop, 1 e-stop, then step + 1. 28 steps: bit 4 is the low bit of a 5-bit
+ * value whose 0-3 are stops.
+ */
+export function speedStep(raw: number, steps: number | 'unknown'): number {
+  if (steps === 28) {
+    const v = ((raw & 0x0F) << 1) | ((raw >> 4) & 1);
+    return v <= 3 ? 0 : v - 3;
+  }
+  return raw <= 1 ? 0 : raw - 1;
+}
+
 export class Z21Client extends EventEmitter {
   private readonly logger = new Logger(Z21Client.name);
   private readonly lib: Z21LibClient;
@@ -75,6 +88,13 @@ export class Z21Client extends EventEmitter {
       this.logger.debug(`[${this.id}] ← occupancy: ${update.bus} ${update.channels.length} channel(s)`);
       this.onReceivedFromZ21();
       this.emit('occupancy', update);
+    });
+
+    // A subscribed loco's running order, whichever throttle gave it (LAN_X_LOCO_INFO): forwarded
+    // as a speed step, stop and e-stop being 0, for the train tracking.
+    this.lib.on('engineInfo', (info: { address: number; speed: number; speedSteps: number | 'unknown' }) => {
+      this.onReceivedFromZ21();
+      this.emit('engineInfo', { address: info.address, speed: speedStep(info.speed, info.speedSteps) });
     });
 
     // 'trackPower' fires on LAN_X_BC_TRACK_POWER_OFF/ON (physical power change).
@@ -137,6 +157,11 @@ export class Z21Client extends EventEmitter {
     } catch (err) {
       return Promise.reject(err instanceof Error ? err : new Error(String(err)));
     }
+  }
+
+  /** Asks the Z21 for a loco's info, which subscribes this client to its running orders. */
+  subscribeLoco(address: number): Promise<void> {
+    return this.lib.engines.getEngineInfo(address);
   }
 
   setTrackPower(on: boolean): Promise<void> {

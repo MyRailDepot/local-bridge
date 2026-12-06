@@ -28,6 +28,18 @@ export interface SessionAccessory {
   deviatedPosition?: 'active' | 'inactive';
 }
 
+/**
+ * Where the bridge follows trains (spec 2026-12-06-tco-train-tracking-design.md). Memory only,
+ * broadcast with the session. Present whenever the session has a layout (empty lists when nothing
+ * is placed): its absence tells a client it talks to a bridge older than 0.4.0.
+ */
+export interface TrainTracking {
+  /** Placed trains and the blocks they hold (a long train crossing a joint holds two). */
+  trains: Array<{ trainId: string; blockIds: string[] }>;
+  /** Occupied blocks the bridge could not attribute, with the trains that could have entered them. */
+  doubtful: Array<{ blockId: string; candidateTrainIds: string[] }>;
+}
+
 export interface DriveSession {
   infraId: string | null;
   trains: Train[];
@@ -37,4 +49,6 @@ export interface DriveSession {
   switches?: SwitchState[];
   /** The turnout initialisation, while it runs or once it stopped. */
   turnoutInit?: TurnoutInitState;
+  /** The placed trains' blocks (bridge 0.4.0 and later). */
+  tracking?: TrainTracking;
 }

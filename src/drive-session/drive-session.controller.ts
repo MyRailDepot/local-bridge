@@ -14,6 +14,7 @@ import type { CentralCommandErrorCode } from '../central/central.types';
 import { DriveSessionService } from './drive-session.service';
 import { SensorSessionService } from '../sensor-session/sensor-session.service';
 import { SwitchCommandService } from './switch-command.service';
+import { TrainTrackingService } from '../train-tracking/train-tracking.service';
 
 class SetInfraDto        { infraId!: string; }
 class AddTrainDto        { rsId!: string; dccAddress!: number; speedSteps?: 14 | 28 | 128; }
@@ -24,6 +25,7 @@ class SetTrackPowerDto   { on!: boolean; }
 class PushAccessoriesDto { accessories!: SessionAccessory[]; }
 class PushSensorsDto    { sensors!: Sensor[]; blocks!: Block[]; }
 class PushSwitchesDto   { switches!: SessionSwitch[]; }
+class PlaceTrainDto     { blockId!: string; }
 class SetAccessoryStateDto {
   position?: 'active' | 'inactive';
   aspectId?: string;
@@ -56,6 +58,7 @@ export class DriveSessionController {
     private readonly centralManager: CentralManagerService,
     private readonly sensorSession: SensorSessionService,
     private readonly switchCommands: SwitchCommandService,
+    private readonly tracking: TrainTrackingService,
   ) {}
 
   private dccSpeed(speedStep: number, speedSteps: 14 | 28 | 128 = 128): { speed: number; engineSpeedSteps: number } {
@@ -370,5 +373,28 @@ export class DriveSessionController {
     this.stopTrains([train]);
     this.session.removeTrain(id);
     return { released: 1 };
+  }
+
+  // ── Train positions on the TCO (train tracking) ──────────────────────────
+
+  /** Places a train on an occupied block, or moves it there. 404 unknown, 409 block not occupied. */
+  @Put('trains/:id/position')
+  @UseGuards(PermissionGuard)
+  @RequirePermission('dcc:drive')
+  placeTrain(@Param('id') id: string, @Body() body: PlaceTrainDto) {
+    if (!body || typeof body.blockId !== 'string' || body.blockId === '') {
+      throw new BadRequestException('blockId must be a non-empty string');
+    }
+    this.tracking.place(id, body.blockId);
+    return { trainId: id, blockId: body.blockId };
+  }
+
+  /** Takes a train off the TCO; it stays in the session. */
+  @Delete('trains/:id/position')
+  @UseGuards(PermissionGuard)
+  @RequirePermission('dcc:drive')
+  @HttpCode(204)
+  unplaceTrain(@Param('id') id: string): void {
+    this.tracking.unplace(id);
   }
 }

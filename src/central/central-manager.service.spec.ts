@@ -27,6 +27,7 @@ function fakeClient(status: CentralStatus, outcome: Outcome) {
     pollRmbusGroup:  (group: number) => { calls.push(`poll-rbus-${group}`); },
     pollLoconetDetectors: () => { calls.push('poll-loconet'); },
     pollCanDetectors:     () => { calls.push('poll-can'); },
+    subscribeLoco:        (address: number) => { calls.push(`subscribe-${address}`); return Promise.resolve(); },
   };
 }
 
@@ -149,4 +150,33 @@ test('roles announced by the cloud: a list is filtered, anything else means ever
   assert.deepEqual(parseCentralRoles([]), []);
   assert.deepEqual(parseCentralRoles(undefined), ['drive', 'accessories', 'feedback']);
   assert.deepEqual(parseCentralRoles('primary'), ['drive', 'accessories', 'feedback']);
+});
+
+// ── Watched loco addresses (train tracking) ─────────────────────────────────
+
+test('watchLocos subscribes each new address on every connected drive station', () => {
+  const z21 = fakeClient('connected', 'ok');
+  const feedback = fakeClient('connected', 'ok');
+  const manager = managerWith(z21, [feedback, ['feedback']]);
+  manager.watchLocos([3, 4]);
+  manager.watchLocos([3, 4, 5]);
+  assert.deepEqual(z21.calls, ['subscribe-3', 'subscribe-4', 'subscribe-5']);
+  assert.deepEqual(feedback.calls, []);
+});
+
+test('a drive station reconnecting is subscribed to every watched address again', () => {
+  const z21 = fakeClient('disconnected', 'ok');
+  const manager = managerWith(z21);
+  manager.watchLocos([3, 4]);
+  assert.deepEqual(z21.calls, []);
+  (manager as unknown as { setStatus: (id: string, s: string) => void }).setStatus('c0', 'connected');
+  assert.deepEqual(z21.calls, ['subscribe-3', 'subscribe-4']);
+});
+
+test('past 16 addresses, only the first 16 are subscribed', () => {
+  const z21 = fakeClient('connected', 'ok');
+  const manager = managerWith(z21);
+  manager.watchLocos(Array.from({ length: 17 }, (_, i) => i + 1));
+  assert.equal(z21.calls.length, 16);
+  assert.ok(!z21.calls.includes('subscribe-17'));
 });

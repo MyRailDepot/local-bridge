@@ -63,3 +63,31 @@ test('setLocoSpeed rejects when the speed command could not be sent (z21-client#
   await assert.rejects(client.setLocoSpeed(3, 10, true), /EHOSTUNREACH/);
 });
 
+
+// ── Running orders reported by the Z21 (train tracking) ─────────────────────
+
+function libOf(client: Z21Client) {
+  return (client as unknown as { lib: import('node:events').EventEmitter & { engines: { getEngineInfo: (a: number) => Promise<void> } } }).lib;
+}
+
+test('subscribeLoco asks the Z21 for the address info (which subscribes to it)', async (t) => {
+  const client = new Z21Client('test', '127.0.0.1', 21105);
+  t.after(() => client.destroy());
+  const asked: number[] = [];
+  libOf(client).engines.getEngineInfo = async (a: number) => { asked.push(a); };
+  await client.subscribeLoco(3);
+  assert.deepEqual(asked, [3]);
+});
+
+test('engineInfo is forwarded with the speed step, e-stop and stop as 0', (t) => {
+  const client = new Z21Client('test', '127.0.0.1', 21105);
+  t.after(() => client.destroy());
+  const got: Array<{ address: number; speed: number }> = [];
+  client.on('engineInfo', (e: { address: number; speed: number }) => got.push(e));
+  const lib = libOf(client);
+  lib.emit('engineInfo', { address: 3, speed: 5, speedSteps: 128 });
+  lib.emit('engineInfo', { address: 3, speed: 1, speedSteps: 128 });
+  lib.emit('engineInfo', { address: 4, speed: 0x04, speedSteps: 28 });
+  lib.emit('engineInfo', { address: 4, speed: 0x01, speedSteps: 28 });
+  assert.deepEqual(got, [{ address: 3, speed: 4 }, { address: 3, speed: 0 }, { address: 4, speed: 5 }, { address: 4, speed: 0 }]);
+});

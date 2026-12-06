@@ -10,6 +10,8 @@ import type { PollPlan } from '../sensor-session/sensor-session.service';
 import { DemoCentralClient } from './demo-central.client';
 
 const DEMO_MODE = process.env['DEMO_MODE'] === 'true';
+/** Loco addresses a Z21 keeps subscribed per client (LAN_X_GET_LOCO_INFO). */
+const MAX_WATCHED_LOCOS = 16;
 
 // Both Z21Client and DemoCentralClient share the same duck-type interface.
 type AnyClient = Z21Client | DemoCentralClient;
@@ -30,6 +32,12 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
   readonly trackPower$   = new Subject<boolean>();
   // Only from stations with the feedback role.
   readonly occupancy$    = new Subject<CentralOccupancy>();
+  // Running orders of the watched loco addresses, from drive stations (train tracking).
+  readonly engineInfo$   = new Subject<{ address: number; speed: number }>();
+
+  /** The loco addresses the train tracking watches, at most MAX_WATCHED_LOCOS. */
+  private watched: number[] = [];
+  private watchLimitWarned = false;
 
   onModuleInit(): void {
     const { centralConfigs } = getBridgeConfig();
@@ -84,6 +92,31 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
   /** A connected central takes this role's commands (accessory commands are sent unanswered). */
   hasCentralFor(role: CentralRole): boolean {
     return !this.connectedClients(role)[Symbol.iterator]().next().done;
+  }
+
+  /**
+   * The loco addresses whose running orders the train tracking needs, from whichever throttle.
+   * New ones are subscribed on every connected drive station now; all of them again when a
+   * station (re)connects. A Z21 keeps 16 per client: past that, the rest are not watched.
+   */
+  watchLocos(addresses: number[]): void {
+    const unique = [...new Set(addresses)];
+    if (unique.length > MAX_WATCHED_LOCOS && !this.watchLimitWarned) {
+      this.logger.warn(`${unique.length} locos to watch, a Z21 keeps ${MAX_WATCHED_LOCOS}: the others are tracked from MyRailDepot's own orders only.`);
+      this.watchLimitWarned = true;
+    }
+    const next = unique.slice(0, MAX_WATCHED_LOCOS);
+    const added = next.filter((a) => !this.watched.includes(a));
+    this.watched = next;
+    for (const [id, client] of this.connectedClients('drive')) this.subscribeLocos(id, client, added);
+  }
+
+  private subscribeLocos(id: string, client: AnyClient, addresses: number[]): void {
+    for (const address of addresses) {
+      client.subscribeLoco(address).catch((err: unknown) => {
+        this.logger.warn(`[${id}] subscribeLoco(${address}) failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }
   }
 
   setAccessoryOutput(dccAddress: number, activate: boolean, momentary: boolean): void {
@@ -182,6 +215,9 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
     client.on('occupancy', (update: OccupancyUpdate) => {
       if (config.role.includes('feedback')) this.occupancy$.next({ centralId: config.id, update });
     });
+    client.on('engineInfo', (info: { address: number; speed: number }) => {
+      if (config.role.includes('drive')) this.engineInfo$.next(info);
+    });
     this.clients.set(config.id, client);
   }
 
@@ -199,6 +235,9 @@ export class CentralManagerService implements OnModuleInit, OnModuleDestroy {
     const entry = this.statuses.get(id);
     if (!entry || entry.status === status) return;
     entry.status = status;
+    // A Z21 forgets its subscriptions when it restarts: a drive station back gets them all again.
+    const client = this.clients.get(id);
+    if (status === 'connected' && client && entry.role.includes('drive')) this.subscribeLocos(id, client, this.watched);
     this.statusChange$.next(this.getAll());
   }
 }

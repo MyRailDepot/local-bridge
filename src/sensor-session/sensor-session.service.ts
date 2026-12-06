@@ -177,6 +177,11 @@ export class SensorSessionService {
     return Array.from(this.states, ([sensorId, state]) => ({ sensorId, state }));
   }
 
+  /** The layout's blocks, with their connections (the train tracking walks them). */
+  getBlocks(): Block[] {
+    return this.blocks;
+  }
+
   getBlockStates(): BlockState[] {
     return this.blocks.map(block => {
       const ids = block.sensors.map(s => s.sensorId);
