@@ -55,6 +55,9 @@ export class DemoCentralClient extends EventEmitter {
     this.logger.log(`[${this.id}] setLocoSpeed(addr=${address}, speed=${speed}, fwd=${forward}, steps=${engineSpeedSteps ?? 128}) [demo]`);
   }
 
+  /** The demo station drives nothing: it never reports running orders. */
+  async subscribeLoco(_address: number): Promise<void> {}
+
   async setTrackPower(on: boolean): Promise<void> {
     this.logger.log(`[${this.id}] setTrackPower(${on}) [demo]`);
   }
