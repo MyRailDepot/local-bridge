@@ -46,6 +46,21 @@ export function speedStep(raw: number, steps: number | 'unknown'): number {
   return raw <= 1 ? 0 : raw - 1;
 }
 
+/**
+ * The LAN_X_SET_LOCO_DRIVE speed byte (direction bit excluded) for a DCC speed step: 0 stops,
+ * 1 up to 14, 28 or 126 runs. The mirror of speedStep, so a running step is never sent as a stop
+ * or an e-stop. 14 and 128 steps: step + 1, since 1 is the e-stop. 28 steps: the 5-bit value
+ * step + 3, its low bit moved to bit 4 (Z21 LAN protocol v1.13, §4.2).
+ */
+export function speedByte(step: number, steps: 14 | 28 | 128): number {
+  if (step <= 0) return 0;
+  if (steps === 28) {
+    const v = step + 3;
+    return (v >> 1) | ((v & 1) << 4);
+  }
+  return step + 1;
+}
+
 export class Z21Client extends EventEmitter {
   private readonly logger = new Logger(Z21Client.name);
   private readonly lib: Z21LibClient;
@@ -147,13 +162,15 @@ export class Z21Client extends EventEmitter {
   // Command methods reject when the command could not be sent, so the manager can
   // tell the cab that it reached no station. UDP gives no per-command acknowledgement.
 
+  /** `speed` is a DCC speed step (0 stops, up to the loco's 14, 28 or 126), coded here for the Z21. */
   setLocoSpeed(address: number, speed: number, forward: boolean, engineSpeedSteps?: number): Promise<void> {
     // z21-client >= 2.1 returns the send promise (z21-client#17): it settles once the datagram
     // has left, without waiting for the station's answer (that comes through the broadcasts),
     // and rejects when it could not be sent. Callers that do not await it stay safe: the
     // library observes the promise itself.
     try {
-      return this.lib.engines.setDriveEngine(address, speed, forward, engineSpeedSteps);
+      const steps = engineSpeedSteps === 14 || engineSpeedSteps === 28 ? engineSpeedSteps : 128;
+      return this.lib.engines.setDriveEngine(address, speedByte(speed, steps), forward, steps);
     } catch (err) {
       return Promise.reject(err instanceof Error ? err : new Error(String(err)));
     }

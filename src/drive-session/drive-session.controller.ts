@@ -65,8 +65,8 @@ export class DriveSessionController {
     if (speedStep === 0) return { speed: 0, engineSpeedSteps: speedSteps };
     if (speedSteps === 14) return { speed: Math.min(speedStep, 14), engineSpeedSteps: 14 };
     if (speedSteps === 28) return { speed: Math.min(speedStep, 28), engineSpeedSteps: 28 };
-    // 128-step: map 1-28 → 2-127 (DCC: 0=stop, 1=estop, 2-127=actual speed)
-    return { speed: Math.round((speedStep / 28) * 126) + 1, engineSpeedSteps: 128 };
+    // 128-step: map the cab's 1-28 onto DCC steps 1-126 (the station client codes them)
+    return { speed: Math.round((speedStep / 28) * 126), engineSpeedSteps: 128 };
   }
 
   private stopTrains(trains: Train[]): void {
