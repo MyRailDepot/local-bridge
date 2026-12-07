@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Z21Client, ESTOP_CONFIRM_TIMEOUT_MS } from './z21.client.ts';
+import { Z21Client, ESTOP_CONFIRM_TIMEOUT_MS, speedByte, speedStep } from './z21.client.ts';
 import { EstopUnconfirmedError } from '../central.types.ts';
 
 /** A Z21Client whose library e-stop send is replaced by `send`. */
@@ -61,6 +61,46 @@ test('setLocoSpeed rejects when the speed command could not be sent (z21-client#
   const client = clientWithSpeedSend(() => Promise.reject(new Error('EHOSTUNREACH')));
   t.after(() => client.destroy());
   await assert.rejects(client.setLocoSpeed(3, 10, true), /EHOSTUNREACH/);
+});
+
+// ── Speed byte coding (Z21 LAN protocol v1.13, §4.2) ─────────────────────────
+
+test('speedByte codes a speed step the way the Z21 reads it, for 14, 28 and 128 steps', () => {
+  assert.equal(speedByte(0, 14), 0x00);
+  assert.equal(speedByte(1, 14), 0x02);
+  assert.equal(speedByte(14, 14), 0x0F);
+  assert.equal(speedByte(0, 28), 0x00);
+  assert.equal(speedByte(1, 28), 0x02);
+  assert.equal(speedByte(2, 28), 0x12);
+  assert.equal(speedByte(3, 28), 0x03);
+  assert.equal(speedByte(16, 28), 0x19);
+  assert.equal(speedByte(28, 28), 0x1F);
+  assert.equal(speedByte(0, 128), 0x00);
+  assert.equal(speedByte(1, 128), 0x02);
+  assert.equal(speedByte(126, 128), 0x7F);
+});
+
+test('speedByte never codes a running step as a stop or an e-stop, and speedStep reads it back', () => {
+  const stops: Record<14 | 28 | 128, number[]> = { 14: [0x00, 0x01], 28: [0x00, 0x01, 0x10, 0x11], 128: [0x00, 0x01] };
+  for (const steps of [14, 28, 128] as const) {
+    const max = steps === 128 ? 126 : steps;
+    for (let step = 0; step <= max; step++) {
+      const byte = speedByte(step, steps);
+      assert.equal(speedStep(byte, steps), step, `${steps} steps, step ${step}`);
+      if (step > 0) assert.ok(!stops[steps].includes(byte), `${steps} steps, step ${step} sent 0x${byte.toString(16)}`);
+    }
+  }
+});
+
+test('setLocoSpeed sends the step coded for the Z21', async (t) => {
+  const client = new Z21Client('test', '127.0.0.1', 21105);
+  t.after(() => client.destroy());
+  const sent: unknown[][] = [];
+  const lib = (client as unknown as { lib: { engines: { setDriveEngine: (...args: unknown[]) => Promise<void> } } }).lib;
+  lib.engines.setDriveEngine = (...args) => { sent.push(args); return Promise.resolve(); };
+  await client.setLocoSpeed(3, 1, true, 28);
+  await client.setLocoSpeed(4, 126, false);
+  assert.deepEqual(sent, [[3, 0x02, true, 28], [4, 0x7F, false, 128]]);
 });
 
 

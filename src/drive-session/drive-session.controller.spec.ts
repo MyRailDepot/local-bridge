@@ -13,12 +13,13 @@ import type { TrainTrackingService } from '../train-tracking/train-tracking.serv
 
 function setup(failure?: CentralCommandErrorCode) {
   const sent: string[] = [];
+  const speeds: Array<[number, number, boolean, number | undefined]> = [];
   const answer = (name: string) => {
     sent.push(name);
     return failure ? Promise.reject(new CentralCommandError(failure, failure)) : Promise.resolve();
   };
   const manager = {
-    setLocoSpeed:     () => answer('speed'),
+    setLocoSpeed:     (address: number, speed: number, forward: boolean, steps?: number) => { speeds.push([address, speed, forward, steps]); return answer('speed'); },
     setLocoFunction:  () => answer('function'),
     setTrackPower:    () => answer('power'),
     emergencyStopAll: () => answer('estop'),
@@ -36,7 +37,7 @@ function setup(failure?: CentralCommandErrorCode) {
   } as unknown as TrainTrackingService;
   const controller = new DriveSessionController(session, manager, {} as SensorSessionService, switches, tracking);
   const train = session.addTrain('rs1', 3);
-  return { controller, session, train, sent, calls };
+  return { controller, session, train, sent, calls, speeds };
 }
 
 async function rejectsWithStatus(p: Promise<unknown>, status: number, code: string) {
@@ -146,4 +147,14 @@ test('DELETE position takes the train off the TCO', () => {
   const { controller, train, calls } = setup();
   controller.unplaceTrain(train.id);
   assert.deepEqual(calls, [`unplace:${train.id}`]);
+});
+
+test('setSpeed sends a DCC speed step, scaled to the loco\'s speed steps', async () => {
+  const { controller, session, train, speeds } = setup();
+  const t28 = session.addTrain('rs2', 4, 28);
+  await controller.setSpeed(train.id, { speedStep: 28, direction: 'forward' });
+  await controller.setSpeed(train.id, { speedStep: 1, direction: 'forward' });
+  await controller.setSpeed(t28.id, { speedStep: 1, direction: 'forward' });
+  await controller.setSpeed(t28.id, { speedStep: 28, direction: 'forward' });
+  assert.deepEqual(speeds, [[3, 126, true, 128], [3, 5, true, 128], [4, 1, true, 28], [4, 28, true, 28]]);
 });
